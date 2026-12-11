@@ -1,47 +1,106 @@
 # Lakehouse Climático
 
-Projeto educacional de engenharia de dados no Databricks Free Edition. Como a temperatura e a precipitação variaram em 2025 em São Paulo e Campinas?
+## Objetivo
 
-## Fonte e escopo
+Desenvolver um pipeline de engenharia de dados utilizando a arquitetura medalhão no Databricks Free Edition para analisar a temperatura e a precipitação na cidade de São Paulo durante 2025.
 
-[Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api), modelo ERA5-Land, dados de reanálise (estimativas em grade, não observações diretas de estações). Coordenadas: São Paulo (-23.5505, -46.6333), Campinas (-22.9056, -47.0608). Fuso America/Sao_Paulo; ano civil completo; temperaturas em °C e precipitação em mm. Uso educacional, atribuição à Open-Meteo e aos dados ERA5-Land/Copernicus. Sem chave de API.
+## Pergunta de negócio
 
-## Arquitetura
+Como a temperatura e a precipitação variaram ao longo de 2025 na cidade de São Paulo?
 
-```mermaid
-flowchart TD
- A[API Open-Meteo] --> B[Landing JSON por cidade e ano]
- B --> C[Bronze SP]
- B --> D[Bronze Campinas]
- C --> E[Silver observacoes]
- D --> E
- E --> F[Gold clima mensal]
- E --> G[Gold resumo anual]
-```
+## Fonte de dados
 
-- Landing: corpo original da API, em arquivos imutáveis `cidade/ano=YYYY/snapshot_TIMESTAMP.json`. Validação dos dias solicitados e do comprimento dos arrays.
-- Bronze: uma resposta por linha em Delta; JSON original preservado, auditoria e checkpoint por cidade. Auto Loader ingere arquivos novos. O parâmetro `cidade` determina caminho e tabela, `ano` determina extração e conferência.
-- Silver: uma linha por cidade/dia; chave composta `(cidade,data)`; schema explícito. Temperaturas e precipitação numéricas, datas DATE. Uma revisão mais recente do ano por cidade; não excluir dias secos. A API não oferece versão de linha, portanto a versão é o instante UTC da extração; snapshots iguais não geram arquivo novo, e um MERGE só atualiza com versão maior. Não se afirma que a versão representa uma atualização oficial do provedor.
-- Data quality: chave não nula e única, ano correto, temperaturas não nulas e ordenadas min ≤ média ≤ max, precipitação não nula/não negativa e versão válida. Violações são contadas; qualquer falha interrompe o Job sem gravar a Silver candidata.
-- Gold: `clima_mensal` (sazonalidade), `resumo_anual` (comparação por cidade, incluindo dias com precipitação >= 1 mm). Contagem de dias em ambas conferida contra a Silver, por cidade e ano.
+- API pública: Open-Meteo Historical Weather API.
+- Modelo meteorológico: ERA5.
+- Período: 01/01/2025 a 31/12/2025.
+- Granularidade: diária.
+- Coordenadas: -23.5505, -46.6333.
+- Fonte: https://open-meteo.com/en/docs/historical-weather-api
 
-## Execução
+Os dados correspondem a estimativas de reanálise meteorológica, não a medições diretas de estações.
 
-Crie repositório público com README, conecte via Git folder e importe os notebooks e arquivos mantendo caminhos. Execute `00_setup`, depois `01_bronze` com cada cidade, `02_silver` com cada cidade e `03_gold`. Em seguida faça deploy do bundle `databricks.yml` e execute `pipeline_clima`. Os notebooks usam Serverless; ajuste extensão no YAML se importados como `.ipynb`.
+## Tecnologias utilizadas
 
-Se a API for bloqueada pela rede do Free Edition: no computador, instale `requests` e rode `python scripts/extrair_local.py --ano 2025`. Faça upload dos JSON originais nos diretórios correspondentes do volume `/Volumes/clima/bronze/landing/` (preserve nomes). Use `extrair=nao` nos widgets e no Job. Guarde a saída real da extração local como evidência.
+- Databricks Free Edition
+- Python
+- PySpark
+- SQL
+- Delta Lake
+- Unity Catalog
+- Auto Loader
+- Databricks Asset Bundles
+- GitHub
 
-## Conferências e evidências (preencher depois de executar)
+## Arquitetura medalhão
 
-Valores esperados para 2025 em carga inicial sem revisões, não resultados medidos: 365 dias por cidade, 730 na Silver, 24 grupos mensais, 2 grupos anuais. Cada Gold deve somar 730 dias. Segundo MERGE: 0 linhas afetadas. Segunda Bronze sem arquivos novos: 0 linhas novas.
+API Open-Meteo → Landing → Bronze → Silver → Gold.
 
-| Evidência | Resultado medido |
-|---|---|
-| HTTP e contagem API/landing por cidade | Pendente |
-| Bronze por cidade e segunda execução | Pendente |
-| Silver e contagem das regras de qualidade | Pendente |
-| Segundo MERGE por cidade | Pendente |
-| Gold mensal e anual x Silver | Pendente |
-| Job completo (print) | Pendente |
+### Landing
 
-Registre bloqueios e decisões reais após a execução. Não publique tokens nem credenciais. Guia da disciplina: https://ckoliveiraa.github.io/lakehouse-sismico/projeto-final.html
+Armazenamento das respostas originais da API em formato JSON, organizadas por cidade, ano e versão da extração.
+
+### Bronze
+
+Ingestão incremental utilizando Auto Loader, Delta Lake e checkpoints, com preservação dos dados originais.
+
+Tabela: `clima.bronze.sao_paulo_raw`.
+
+### Silver
+
+Transformação dos dados, aplicação de schema explícito, seleção da versão mais recente e utilização de MERGE para garantir idempotência.
+
+Chave composta: cidade e data.
+
+Tabela: `clima.silver.observacoes`.
+
+### Data Quality
+
+Foram implementadas seis verificações:
+
+1. Ausência de chaves nulas.
+2. Validação do ano solicitado.
+3. Consistência das temperaturas.
+4. Precipitação não nula e não negativa.
+5. Validação da versão dos registros.
+6. Ausência de chaves duplicadas.
+
+### Gold
+
+Criação de duas tabelas analíticas:
+
+- `clima.gold.clima_mensal`
+- `clima.gold.resumo_anual`
+
+## Resultados
+
+| Indicador | Resultado |
+|---|---:|
+| Registros diários na Silver | 365 |
+| Temperatura média anual | 20,01 °C |
+| Precipitação anual | 1.038 mm |
+| Dias chuvosos (≥ 1 mm) | 147 |
+| Temperatura máxima anual | 34,3 °C |
+
+## Orquestração
+
+O pipeline foi configurado por meio do arquivo `databricks.yml`, com parâmetros e dependências entre as tarefas.
+
+Fluxo de execução:
+
+Setup → Bronze → Silver → Gold.
+
+Em 11/12/2026, o Job pipeline_clima foi executado com sucesso, com duração de 1 minuto e 47 segundos. Todas as quatro tarefas foram concluídas.
+
+## Desafios e soluções
+
+Durante o desenvolvimento, as regras de Data Quality identificaram valores inválidos de precipitação na extração inicial com ERA5-Land. A substituição pelo modelo ERA5 permitiu corrigir o problema sem desativar as regras de qualidade.
+
+O escopo final foi delimitado à cidade de São Paulo, mantendo a parametrização dos notebooks para possibilitar futuras expansões.
+
+## Conclusão
+
+O projeto demonstrou a implementação de um pipeline de dados automatizado, incremental e parametrizável, com validação de qualidade, controle de versões e geração de indicadores analíticos.
+
+## Autora
+
+Isabelle Dias de Oliveira
