@@ -1,0 +1,48 @@
+bundle:
+  name: lakehouse-climatico
+resources:
+  jobs:
+    pipeline_clima:
+      name: pipeline_clima
+      max_concurrent_runs: 1
+      parameters:
+        - name: ano
+          default: '2025'
+        - name: extrair
+          default: 'sim'
+      tasks:
+        - task_key: setup
+          notebook_task:
+            notebook_path: ./notebooks/00_setup.py
+        - task_key: bronze_sao_paulo
+          depends_on: [{task_key: setup}]
+          notebook_task:
+            notebook_path: ./notebooks/01_bronze.py
+            base_parameters:
+              cidade: sao_paulo
+        - task_key: bronze_campinas
+          depends_on: [{task_key: setup}]
+          notebook_task:
+            notebook_path: ./notebooks/01_bronze.py
+            base_parameters:
+              cidade: campinas
+        - task_key: silver_sao_paulo
+          depends_on: [{task_key: bronze_sao_paulo}]
+          notebook_task:
+            notebook_path: ./notebooks/02_silver.py
+            base_parameters:
+              cidade: sao_paulo
+        - task_key: silver_campinas
+          depends_on: [{task_key: bronze_campinas}, {task_key: silver_sao_paulo}]
+          notebook_task:
+            notebook_path: ./notebooks/02_silver.py
+            base_parameters:
+              cidade: campinas
+        - task_key: gold
+          depends_on: [{task_key: silver_campinas}]
+          notebook_task:
+            notebook_path: ./notebooks/03_gold.py
+targets:
+  dev:
+    mode: development
+    default: true
